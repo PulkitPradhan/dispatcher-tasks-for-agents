@@ -1,0 +1,58 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "response": "GEMINI_ADAPTER_CHECK_OK",
+  "stats": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "api": {
+          "totalRequests": 1,
+          "totalErrors": 0,
+          "totalLatencyMs": 2258,
+          "errorsByType": {}
+        },
+        "tokens": {
+          "input": 12613,
+          "prompt": 12613,
+          "candidates": 9,
+          "total": 12890,
+          "cached": 0,
+          "thoughts": 268,
+          "tool": 0
+        },
+        "roles": {
+          "main": {
+            "totalRequests": 1,
+            "totalErrors": 0,
+            "totalLatencyMs": 2258,
+            "tokens": {
+              "input": 12613,
+              "prompt": 12613,
+              "candidates": 9,
+              "total": 12890,
+              "cached": 0,
+              "thoughts": 268,
+              "tool": 0
+            }
+          }
+        }
+      }
+    },
+    "tools": {
+      "totalCalls": 0,
+      "totalSuccess": 0,
+      "totalFail": 0,
+      "totalDurationMs": 0,
+      "totalDecisions": {
+        "accept": 0,
+        "reject": 0,
+        "modify": 0,
+        "auto_accept": 0
+      },
+      "byName": {}
+    },
+    "files": {
+      "totalLinesAdded": 0,
+      "totalLinesRemoved": 0
+    }
+  }
+}
