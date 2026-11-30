@@ -20,6 +20,7 @@ from adapters.gemini import GeminiAdapter  # noqa: E402
 from adapters.opencode import OpenCodeAdapter  # noqa: E402
 
 FAKES = Path(__file__).resolve().parent / "fakes"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def ev(**kw):
@@ -120,10 +121,56 @@ class Gemini(unittest.TestCase):
         self.assertEqual(("done", "ok"), (lambda o: (o.status, o.report))(self.a.parse(ev(response="ok", stats={}), "", 0)))
         o = self.a.parse(ev(error={"message": "Quota exceeded (429)"}), "", 1)
         self.assertEqual("limit", o.status)
+        o_stdout_err = self.a.parse(ev(error={"message": "Invalid model"}), "", 1)
+        self.assertEqual(("error", "Invalid model"), (o_stdout_err.status, o_stdout_err.why))
+        o_prec = self.a.parse(ev(error={"message": "stdout failure"}), ev(error={"message": "stderr failure"}), 1)
+        self.assertEqual(("error", "stdout failure"), (o_prec.status, o_prec.why))
+        o = self.a.parse("", "untrusted directory", 55)
+        self.assertEqual(("error", 55, "untrusted directory"), (o.status, o.exit_code, o.why))
+        o = self.a.parse("", "", 42)
+        self.assertEqual(("error", "input error (invalid prompt or arguments)"), (o.status, o.why))
         o = self.a.parse("", "", 53)
         self.assertEqual(("error", "turn limit exceeded"), (o.status, o.why))
         o = self.a.parse("Loaded cached credentials.\n" + ev(response="after a log line"), "", 0)
         self.assertEqual("after a log line", o.report)
+
+    def test_a_good_report_that_talks_about_limits_is_not_a_limit(self):
+        o = self.a.parse(ev(response="fixed the rate limit and quota handling in api.py", stats={}), "", 0)
+        self.assertEqual(("done", "fixed the rate limit and quota handling in api.py"), (o.status, o.report))
+
+    def test_parse_recorded_live_output(self):
+        # Recorded from `gemini --output-format json -m gemini-3.5-flash-lite --skip-trust` (CLI 0.71.1);
+        # sanitized only by replacing the live `session_id` UUID with an all-zero/placeholder UUID.
+        raw_out = (FIXTURES / "gemini_live_json.json").read_text(encoding="utf-8")
+        raw_err = (
+            "Warning: Basic terminal detected (TERM=dumb). Visual rendering will be limited.\n"
+            "[STARTUP] Phase 'cleanup_ops' was started but never ended. Skipping metrics.\n"
+        )
+        data = json.loads(raw_out)
+        self.assertIn("session_id", data)
+        o = self.a.parse(raw_out, raw_err, 0)
+        self.assertEqual(("done", 0, "GEMINI_ADAPTER_CHECK_OK", "", ""),
+                         (o.status, o.exit_code, o.report, o.session, o.why))
+
+    def test_parse_stderr_json_error(self):
+        # Recorded pretty-printed stderr JSON format observed on exit 41 (home path and session_id sanitized).
+        err = json.dumps({
+            "session_id": "00000000-0000-4000-8000-000000000000",
+            "error": {
+                "type": "Error",
+                "message": "Please set an Auth method in your ~/.gemini/settings.json",
+                "code": 41,
+            },
+        }, indent=2)
+        o = self.a.parse("", err, 41)
+        self.assertEqual(("error", 41, "Please set an Auth method in your ~/.gemini/settings.json"),
+                         (o.status, o.exit_code, o.why))
+        limit_err = json.dumps({
+            "session_id": "00000000-0000-4000-8000-000000000000",
+            "error": {"type": "ApiError", "message": "Quota exceeded: RESOURCE_EXHAUSTED (429)"},
+        }, indent=2)
+        o_limit = self.a.parse("", limit_err, 1)
+        self.assertEqual(("limit", "Quota exceeded: RESOURCE_EXHAUSTED (429)"), (o_limit.status, o_limit.why))
 
 
 class OpenCode(unittest.TestCase):

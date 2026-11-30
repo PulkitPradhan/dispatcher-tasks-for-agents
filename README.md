@@ -202,12 +202,15 @@ squeezing a task into a window it won't fit.
 |---|---|---|---|---|
 | Claude Code | ✅ | ✅ `--resume` | ✅ read from the CLI's output | ✅ start, resume, limits |
 | Codex CLI | ✅ `codex exec --json` | ✅ `codex exec resume` (per its docs) | configured by you | not yet — built from its docs |
-| Gemini CLI | ✅ `gemini --output-format json` | a new run with the last report¹ | configured by you | not yet — built from its docs |
+| Gemini CLI | ✅ `gemini --output-format json` | a new run with the last report¹ | configured by you | ✅ start, JSON parsing (`0.71.1`)¹ |
 | OpenCode | ✅ `opencode run` | a new run with the last report² | configured by you | not yet — built from its docs |
 | Other agents | — | — | — | [contributions welcome](CONTRIBUTING.md) |
 
-¹ Gemini CLI has `--resume`, but its documented JSON output does not include the session id, so the adapter does not
-guess it. A contribution that reads it is welcome.
+¹ Verified live on Gemini CLI `0.71.1` for successful start and JSON parsing (quota detection and documented exit codes
+42/53 remain unverified live). Although the headless docs omit it, `--output-format json` includes a top-level
+`session_id` that works with `--resume <session_id>`, and `--skip-trust` (or `GEMINI_CLI_TRUST_WORKSPACE=true`) is
+needed in untrusted folders. The adapter keeps `can_resume = False` for now; wiring native `--resume` is welcome as a
+follow-up.
 
 ² OpenCode documents `opencode run --session <id>` and `--format json`, but its official docs do not specify the JSON
 event schema for extracting the session id, so `can_resume` stays `False`. A contribution that reads it is welcome.
