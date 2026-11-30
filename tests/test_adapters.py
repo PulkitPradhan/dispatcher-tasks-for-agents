@@ -121,10 +121,22 @@ class Gemini(unittest.TestCase):
         self.assertEqual(("done", "ok"), (lambda o: (o.status, o.report))(self.a.parse(ev(response="ok", stats={}), "", 0)))
         o = self.a.parse(ev(error={"message": "Quota exceeded (429)"}), "", 1)
         self.assertEqual("limit", o.status)
+        o_stdout_err = self.a.parse(ev(error={"message": "Invalid model"}), "", 1)
+        self.assertEqual(("error", "Invalid model"), (o_stdout_err.status, o_stdout_err.why))
+        o_prec = self.a.parse(ev(error={"message": "stdout failure"}), ev(error={"message": "stderr failure"}), 1)
+        self.assertEqual(("error", "stdout failure"), (o_prec.status, o_prec.why))
+        o = self.a.parse("", "untrusted directory", 55)
+        self.assertEqual(("error", 55, "untrusted directory"), (o.status, o.exit_code, o.why))
+        o = self.a.parse("", "", 42)
+        self.assertEqual(("error", "input error (invalid prompt or arguments)"), (o.status, o.why))
         o = self.a.parse("", "", 53)
         self.assertEqual(("error", "turn limit exceeded"), (o.status, o.why))
         o = self.a.parse("Loaded cached credentials.\n" + ev(response="after a log line"), "", 0)
         self.assertEqual("after a log line", o.report)
+
+    def test_a_good_report_that_talks_about_limits_is_not_a_limit(self):
+        o = self.a.parse(ev(response="fixed the rate limit and quota handling in api.py", stats={}), "", 0)
+        self.assertEqual(("done", "fixed the rate limit and quota handling in api.py"), (o.status, o.report))
 
     def test_parse_recorded_live_output(self):
         # Recorded from `gemini --output-format json -m gemini-3.5-flash-lite --skip-trust` (CLI 0.71.1);
