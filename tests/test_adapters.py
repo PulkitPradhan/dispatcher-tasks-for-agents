@@ -109,34 +109,53 @@ class Codex(unittest.TestCase):
 
 class Gemini(unittest.TestCase):
     def setUp(self):
-        self.a = GeminiAdapter({"name": "g", "args": ["--approval-mode", "auto_edit"]}, Path("/tmp"))
+        self.a = GeminiAdapter({"name": "g", "model": "gemini-3.5-flash-lite", "args": ["--approval-mode", "auto_edit"]},
+                               Path("/tmp"))
 
-    def test_command_and_no_resume(self):
+    def test_commands(self):
+        self.assertTrue(self.a.can_resume)
         argv, stdin = self.a.command({}, resume=False, text="brief")
-        self.assertEqual(["gemini", "--output-format", "json", "--approval-mode", "auto_edit"], argv)
+        self.assertEqual(["gemini", "--output-format", "json", "-m", "gemini-3.5-flash-lite", "--approval-mode", "auto_edit"],
+                         argv)
+        self.assertNotIn("--resume", argv)
         self.assertEqual("brief", stdin)
-        self.assertFalse(self.a.can_resume)
+        argv_res, stdin_res = self.a.command({"session": "gem-s1"}, resume=True, text="follow up")
+        self.assertEqual(["gemini", "--output-format", "json", "--resume", "gem-s1", "-m", "gemini-3.5-flash-lite",
+                          "--approval-mode", "auto_edit"], argv_res)
+        self.assertEqual(1, argv_res.count("--resume"))
+        self.assertEqual("follow up", stdin_res)
+        for bad in ({}, {"session": ""}, {"session": "   "}, {"session": None}, {"session": 123}):
+            with self.assertRaises(ValueError):
+                self.a.command(bad, resume=True, text="follow up")
 
     def test_parse(self):
-        self.assertEqual(("done", "ok"), (lambda o: (o.status, o.report))(self.a.parse(ev(response="ok", stats={}), "", 0)))
-        o = self.a.parse(ev(error={"message": "Quota exceeded (429)"}), "", 1)
-        self.assertEqual("limit", o.status)
-        o_stdout_err = self.a.parse(ev(error={"message": "Invalid model"}), "", 1)
-        self.assertEqual(("error", "Invalid model"), (o_stdout_err.status, o_stdout_err.why))
+        o = self.a.parse(ev(session_id="custom_session_42", response="ok", stats={}), "", 0)
+        self.assertEqual(("done", "ok", "custom_session_42"), (o.status, o.report, o.session))
+        o_missing = self.a.parse(ev(response="ok", stats={}), "", 0)
+        self.assertEqual(("done", "ok", ""), (o_missing.status, o_missing.report, o_missing.session))
+        for bad_session in ("", "   ", None, 123, True, ["s1"], {"id": "s1"}):
+            o_bad = self.a.parse(ev(session_id=bad_session, response="ok", stats={}), "", 0)
+            self.assertEqual(("done", "ok", ""), (o_bad.status, o_bad.report, o_bad.session))
+        o = self.a.parse(ev(session_id="s-limit", error={"message": "Quota exceeded (429)"}), "", 1)
+        self.assertEqual(("limit", ""), (o.status, o.session))
+        o_stdout_err = self.a.parse(ev(session_id="s-err", error={"message": "Invalid model"}), "", 1)
+        self.assertEqual(("error", "Invalid model", ""), (o_stdout_err.status, o_stdout_err.why, o_stdout_err.session))
         o_prec = self.a.parse(ev(error={"message": "stdout failure"}), ev(error={"message": "stderr failure"}), 1)
-        self.assertEqual(("error", "stdout failure"), (o_prec.status, o_prec.why))
+        self.assertEqual(("error", "stdout failure", ""), (o_prec.status, o_prec.why, o_prec.session))
         o = self.a.parse("", "untrusted directory", 55)
-        self.assertEqual(("error", 55, "untrusted directory"), (o.status, o.exit_code, o.why))
+        self.assertEqual(("error", 55, "untrusted directory", ""), (o.status, o.exit_code, o.why, o.session))
         o = self.a.parse("", "", 42)
         self.assertEqual(("error", "input error (invalid prompt or arguments)"), (o.status, o.why))
         o = self.a.parse("", "", 53)
         self.assertEqual(("error", "turn limit exceeded"), (o.status, o.why))
-        o = self.a.parse("Loaded cached credentials.\n" + ev(response="after a log line"), "", 0)
-        self.assertEqual("after a log line", o.report)
+        o = self.a.parse("Loaded cached credentials.\n" + ev(session_id="s-log", response="after a log line"), "", 0)
+        self.assertEqual(("after a log line", "s-log"), (o.report, o.session))
 
     def test_a_good_report_that_talks_about_limits_is_not_a_limit(self):
-        o = self.a.parse(ev(response="fixed the rate limit and quota handling in api.py", stats={}), "", 0)
-        self.assertEqual(("done", "fixed the rate limit and quota handling in api.py"), (o.status, o.report))
+        o = self.a.parse(ev(session_id="s-done", response="fixed the rate limit and quota handling in api.py", stats={}),
+                         "", 0)
+        self.assertEqual(("done", "fixed the rate limit and quota handling in api.py", "s-done"),
+                         (o.status, o.report, o.session))
 
     def test_parse_recorded_live_output(self):
         # Recorded from `gemini --output-format json -m gemini-3.5-flash-lite --skip-trust` (CLI 0.71.1);
@@ -149,7 +168,7 @@ class Gemini(unittest.TestCase):
         data = json.loads(raw_out)
         self.assertIn("session_id", data)
         o = self.a.parse(raw_out, raw_err, 0)
-        self.assertEqual(("done", 0, "GEMINI_ADAPTER_CHECK_OK", "", ""),
+        self.assertEqual(("done", 0, "GEMINI_ADAPTER_CHECK_OK", "00000000-0000-4000-8000-000000000000", ""),
                          (o.status, o.exit_code, o.report, o.session, o.why))
 
     def test_parse_stderr_json_error(self):
@@ -163,14 +182,15 @@ class Gemini(unittest.TestCase):
             },
         }, indent=2)
         o = self.a.parse("", err, 41)
-        self.assertEqual(("error", 41, "Please set an Auth method in your ~/.gemini/settings.json"),
-                         (o.status, o.exit_code, o.why))
+        self.assertEqual(("error", 41, "Please set an Auth method in your ~/.gemini/settings.json", ""),
+                         (o.status, o.exit_code, o.why, o.session))
         limit_err = json.dumps({
             "session_id": "00000000-0000-4000-8000-000000000000",
             "error": {"type": "ApiError", "message": "Quota exceeded: RESOURCE_EXHAUSTED (429)"},
         }, indent=2)
         o_limit = self.a.parse("", limit_err, 1)
-        self.assertEqual(("limit", "Quota exceeded: RESOURCE_EXHAUSTED (429)"), (o_limit.status, o_limit.why))
+        self.assertEqual(("limit", "Quota exceeded: RESOURCE_EXHAUSTED (429)", ""),
+                         (o_limit.status, o_limit.why, o_limit.session))
 
 
 class OpenCode(unittest.TestCase):

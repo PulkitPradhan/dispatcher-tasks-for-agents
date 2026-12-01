@@ -286,15 +286,70 @@ class Related(Base):
         second = self.calls()[-1]
         self.assertEqual(["exec", "--json", "resume", "thread-123", "more"], second["argv"])
 
-    def test_an_agent_that_cannot_resume_gets_a_new_run_with_the_last_report(self):
+    def test_gemini_resume_uses_the_session_id_from_its_output(self):
+        self.config(worker("gemini", model="gemini-3.5-flash-lite", args=["--approval-mode", "auto_edit"]))
+        self.add("a", "write the parser", urgent=True, size="S")
+        self.tick()
+        self.complete()
+        self.assertEqual("gem-session-1", self.home.state()["tasks"]["a"]["session"])
+        self.add("b", "now its docs", size="S", with_id="a")
+        # Re-instantiate Scheduler to verify session persistence across a dispatcher restart.
+        Scheduler(self.home, spawn=self.spawned.append, clock=lambda: self.now[0]).tick(out=lambda _: None)
+        self.complete()
+        first, second = self.calls()
+        self.assertNotIn("--resume", first["argv"])
+        self.assertEqual(["--output-format", "json", "--resume", "gem-session-1", "-m", "gemini-3.5-flash-lite",
+                          "--approval-mode", "auto_edit"], second["argv"])
+        self.assertEqual("now its docs", second["stdin"])
+        info = self.sched().show("b")
+        self.assertEqual("a", info["id"])
+        self.assertEqual("gem-session-1", info["session"])
+        self.assertIn("resumed: now its docs", info["report"])
+
+    def test_gemini_falls_back_to_new_run_when_session_id_is_missing(self):
         self.config(worker("gemini"))
+        self.add("a", "write the parser", urgent=True, size="S")
+        self.tick()
+        self.complete(mode="no_session")
+        self.assertEqual("", self.home.state()["tasks"]["a"]["session"])
+        self.add("b", "now its docs", size="S", with_id="a")
+        self.tick()
+        self.complete()
+        second = self.calls()[-1]
+        self.assertNotIn("--resume", second["argv"])
+        self.assertIn("write the parser", second["stdin"])
+        self.assertIn("done: write the parser", second["stdin"])
+        self.assertIn("now its docs", second["stdin"])
+        self.assertTrue(self.home.state()["tasks"]["a"]["turns"][-1].get("new_session"))
+
+    def test_gemini_legacy_task_without_session_falls_back_to_new_run(self):
+        self.config(worker("gemini"))
+        with self.home.changing() as st:
+            st["tasks"]["legacy"] = {
+                "id": "legacy", "worker": "gemini", "agent": "gemini", "session": "",
+                "title": "legacy", "size_name": "S", "urgent": True, "needs": "any",
+                "cwd": str(self.work), "brief": "legacy brief",
+                "turns": [{"n": 1, "run": "legacy/1", "at_ts": self.now[0] - 60, "size": 3.0,
+                           "status": "done", "report_tail": "legacy report"}],
+            }
+        self.add("b", "follow up", size="S", with_id="legacy")
+        self.tick()
+        self.complete()
+        call = self.calls()[-1]
+        self.assertNotIn("--resume", call["argv"])
+        self.assertIn("legacy brief", call["stdin"])
+        self.assertIn("legacy report", call["stdin"])
+        self.assertIn("follow up", call["stdin"])
+
+    def test_an_agent_that_cannot_resume_gets_a_new_run_with_the_last_report(self):
+        self.config(worker("opencode"))
         self.add("a", "write the parser", urgent=True, size="S")
         self.tick()
         self.complete()
         self.add("b", "now its docs", size="S", with_id="a")
         self.tick()
         self.complete()
-        second = self.calls()[-1]["stdin"]
+        second = self.calls()[-1]["argv"][-1]
         self.assertIn("write the parser", second)                # the original brief
         self.assertIn("done: write the parser", second)          # the last report
         self.assertIn("now its docs", second)
@@ -397,6 +452,46 @@ class AfterALimit(Base):
                 self.assertAlmostEqual(time.time() + 1800, paused, delta=60)
                 self.tearDown()
                 self.env.start()
+
+    def test_gemini_continues_same_session_after_limit_when_session_exists(self):
+        self.config(worker("gemini", pause_after_limit_minutes=30))
+        self.add("t", "build feature", urgent=True, size="S")
+        self.tick()
+        self.complete()
+        self.assertEqual("gem-session-1", self.home.state()["tasks"]["t"]["session"])
+        self.add("t2", "add tests", size="S", with_id="t")
+        self.tick()
+        self.complete(mode="limit")
+        st = self.home.state()
+        self.assertEqual("limit", st["tasks"]["t"]["turns"][-1]["status"])
+        self.assertEqual("gem-session-1", st["tasks"]["t"]["session"])
+        self.assertEqual(["t-cont2"], [x["id"] for x in st["items"]])
+        self.now[0] += 30 * 60 + 1
+        self.tick()
+        self.complete()
+        last = self.calls()[-1]
+        self.assertIn("--resume", last["argv"])
+        self.assertEqual("gem-session-1", last["argv"][last["argv"].index("--resume") + 1])
+        self.assertIn("stopped at a usage limit", last["stdin"])
+        self.assertEqual("done", self.home.state()["tasks"]["t"]["turns"][-1]["status"])
+
+    def test_gemini_limit_on_first_run_falls_back_without_session(self):
+        self.config(worker("gemini", pause_after_limit_minutes=30))
+        self.add("t", "initial brief", urgent=True, size="S")
+        self.tick()
+        self.complete(mode="limit")
+        st = self.home.state()
+        self.assertEqual("limit", st["tasks"]["t"]["turns"][-1]["status"])
+        self.assertEqual("", st["tasks"]["t"]["session"])
+        self.assertEqual(["t-cont1"], [x["id"] for x in st["items"]])
+        self.now[0] += 30 * 60 + 1
+        self.tick()
+        self.complete()
+        last = self.calls()[-1]
+        self.assertNotIn("--resume", last["argv"])
+        self.assertIn("initial brief", last["stdin"])
+        self.assertTrue(self.home.state()["tasks"]["t"]["turns"][-1].get("new_session"))
+        self.assertEqual("gem-session-1", self.home.state()["tasks"]["t"]["session"])
 
 
 class Windows(Base):

@@ -202,15 +202,17 @@ squeezing a task into a window it won't fit.
 |---|---|---|---|---|
 | Claude Code | ✅ | ✅ `--resume` | ✅ read from the CLI's output | ✅ start, resume, limits |
 | Codex CLI | ✅ `codex exec --json` | ✅ `codex exec resume` (per its docs) | configured by you | not yet — built from its docs |
-| Gemini CLI | ✅ `gemini --output-format json` | a new run with the last report¹ | configured by you | ✅ start, JSON parsing (`0.71.1`)¹ |
+| Gemini CLI | ✅ `gemini --output-format json` | ✅ `--resume`¹ | configured by you | ✅ start, CLI `--resume`, JSON parsing (`0.71.1`)¹ |
 | OpenCode | ✅ `opencode run` | a new run with the last report² | configured by you | not yet — built from its docs |
 | Other agents | — | — | — | [contributions welcome](CONTRIBUTING.md) |
 
-¹ Verified live on Gemini CLI `0.71.1` for successful start and JSON parsing (quota detection and documented exit codes
-42/53 remain unverified live). Although the headless docs omit it, `--output-format json` includes a top-level
-`session_id` that works with `--resume <session_id>`, and `--skip-trust` (or `GEMINI_CLI_TRUST_WORKSPACE=true`) is
-needed in untrusted folders. The adapter keeps `can_resume = False` for now; wiring native `--resume` is welcome as a
-follow-up.
+¹ Verified live on Gemini CLI `0.71.1` for start, JSON output, and a two-turn `--resume <session_id>` CLI
+continuation; full dispatcher resume flows, quota/rate-limit detection, and documented exit codes 42/53 are tested
+offline with fixtures and fakes rather than live end-to-end runs. The adapter extracts top-level `session_id` from
+successful stdout JSON and resumes with `--resume <session_id>` (`can_resume = True`). Other or older CLI versions are
+not guaranteed to emit `session_id`; when no valid session ID was stored (including runs that fail or hit a limit on
+the first turn, or legacy tasks without a session), the dispatcher falls back to a fresh run with the original brief
+and last report. `--skip-trust` (or `GEMINI_CLI_TRUST_WORKSPACE=true`) is needed in untrusted folders.
 
 ² OpenCode documents `opencode run --session <id>` and `--format json`, but its official docs do not specify the JSON
 event schema for extracting the session id, so `can_resume` stays `False`. A contribution that reads it is welcome.
